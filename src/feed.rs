@@ -11,8 +11,7 @@ use serde::Deserialize;
 use serde::Serialize;
 use url::Url;
 
-use crate::Error;
-use crate::Result;
+use crate::error::Result;
 use crate::source::FromScratch;
 use crate::util::{convert_relative_url, html_body};
 
@@ -227,10 +226,10 @@ impl Feed {
         feed.entries.extend(other.entries);
       }
       (Feed::Rss(_), _) => {
-        return Err(Error::FeedMerge("cannot merge atom into rss"));
+        anyhow::bail!("cannot merge atom into rss");
       }
       (Feed::Atom(_), _) => {
-        return Err(Error::FeedMerge("cannot merge rss into atom"));
+        anyhow::bail!("cannot merge rss into atom");
       }
     }
 
@@ -382,6 +381,11 @@ impl Post {
     let link = self.link().map(String::from).unwrap_or_default();
     let body = self.first_body().map(String::from);
     let published = self.pub_date();
+    let categories = self
+      .categories()
+      .into_iter()
+      .map(String::from)
+      .collect::<Vec<_>>();
 
     NormalizedPost {
       title,
@@ -389,6 +393,7 @@ impl Post {
       link,
       body,
       date: published,
+      categories,
     }
   }
   pub fn set_pub_date(&mut self, date: DateTime<chrono::FixedOffset>) {
@@ -410,6 +415,21 @@ impl Post {
         .as_ref()
         .and_then(|s| DateTime::parse_from_rfc2822(s).ok()),
       Post::Atom(item) => Some(item.updated),
+    }
+  }
+
+  pub fn categories(&self) -> Vec<&str> {
+    match self {
+      Post::Rss(item) => item
+        .categories
+        .iter()
+        .map(|x| x.name.as_ref())
+        .collect::<Vec<_>>(),
+      Post::Atom(item) => item
+        .categories
+        .iter()
+        .map(|x| x.term.as_ref())
+        .collect::<Vec<_>>(),
     }
   }
 
@@ -688,7 +708,7 @@ macro_rules! impl_post_accessors {
         pub fn [<$key _or_err>](&self) -> Result<&str> {
           match self.$key() {
             Some(value) => Ok(value),
-            None => Err(Error::FeedParse(concat!("missing ", stringify!($key)))),
+            None => anyhow::bail!(concat!("missing ", stringify!($key))),
           }
         }
 
